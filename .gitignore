@@ -1,0 +1,5 @@
+# Raw recordings hold nearby networks and device identifiers
+/captures/
+__pycache__/
+.venv/
+/target/

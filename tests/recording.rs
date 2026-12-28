@@ -1,0 +1,224 @@
+//! Replays scrubbed recordings of a real Wizard on firmware 1.4.0 and 1.9.0
+//! (`tools/scrub_capture.py`).
+
+use std::collections::BTreeSet;
+
+use wifiman_wizard::{Akm, Decoder, Error, Message, Request, Width, parse_scan_results};
+
+const ADDRESS: [u8; 6] = [2, 0, 0, 0, 0, 0];
+
+const V1_4_0: &str = include_str!("data/scan-1.4.0.txt");
+const V1_9_0: &str = include_str!("data/scan-1.9.0.txt");
+
+fn recording(way: &str) -> Vec<Vec<u8>> {
+    pieces(V1_4_0, way)
+}
+
+fn pieces(recording: &str, way: &str) -> Vec<Vec<u8>> {
+    recording
+        .lines()
+        .filter_map(|line| line.strip_prefix(way)?.strip_prefix(' '))
+        .map(|hex| {
+            (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect()
+        })
+        .collect()
+}
+
+fn decode(pieces: impl IntoIterator<Item = Vec<u8>>) -> Vec<Message> {
+    let mut decoder = Decoder::new();
+    let mut messages = Vec::new();
+    for piece in pieces {
+        decoder.push(&piece);
+        while let Some(message) = decoder.next_message() {
+            messages.push(message.unwrap());
+        }
+    }
+    messages
+}
+
+#[test]
+fn requests_match_the_bytes_a_real_wizard_answered() {
+    let sent: Vec<u8> = recording("tx").concat();
+    let mut ours = Vec::new();
+    for (i, request) in [
+        Request::Version,
+        Request::Device,
+        Request::TriggerScan,
+        Request::ScanResults,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        ours.extend(request.encode(i as u16, i as u64, 1_700_000_000_000, ADDRESS));
+    }
+    assert!(sent.starts_with(&ours));
+}
+
+#[test]
+fn a_sweep_decodes() {
+    let messages = decode(recording("rx"));
+    assert_eq!(
+        messages.iter().filter(|m| **m == Message::ScanDone).count(),
+        7
+    );
+    let Message::Response {
+        id: Some(0),
+        status: 200,
+        body,
+    } = &messages[0]
+    else {
+        panic!("{:?}", messages[0])
+    };
+    assert!(body.starts_with(br#"{"fwv":"1.4.0""#));
+
+    let mut heard = Vec::new();
+    for message in &messages {
+        if let Message::Response { body, .. } = message
+            && body.starts_with(br#"{"scan_result""#)
+        {
+            let batch = parse_scan_results(body);
+            assert_eq!(batch.skipped, 0);
+            heard.extend(batch.access_points);
+        }
+    }
+    assert_eq!(heard.len(), 40);
+    let channels: BTreeSet<u16> = heard.iter().map(|ap| ap.channel).collect();
+    assert_eq!(
+        channels,
+        BTreeSet::from([1, 6, 10, 11, 40, 56, 64, 108, 149, 153, 157])
+    );
+    assert!(
+        heard
+            .iter()
+            .all(|ap| (2412..=5885).contains(&ap.freq_mhz) && (-100..0).contains(&ap.rssi))
+    );
+    assert!(
+        heard
+            .iter()
+            .all(|ap| ap.bssid[0] == 2 && ap.ssid.starts_with(b"net-"))
+    );
+    assert!(
+        heard
+            .iter()
+            .any(|ap| ap.akm.is_some_and(|a| a.any(Akm::SAE) && a.any(Akm::PSK)))
+    );
+    assert!(heard.iter().any(|ap| ap.width == Some(Width::Mhz80)));
+}
+
+#[test]
+fn firmware_1_9_0_adds_hidden_networks() {
+    let mut batches = Vec::new();
+    for message in decode(pieces(V1_9_0, "rx")) {
+        if let Message::Response { body, .. } = message
+            && body.starts_with(br#"{"scan_result""#)
+        {
+            batches.push(parse_scan_results(&body));
+        }
+    }
+    assert!(batches.iter().all(|b| b.skipped == 0));
+    let counts: Vec<usize> = batches.iter().map(|b| b.access_points.len()).collect();
+    // The first is what was left from the scan before.
+    assert_eq!(counts, [41, 15, 0, 10, 20, 5, 16]);
+    let heard: Vec<_> = batches.into_iter().flat_map(|b| b.access_points).collect();
+    assert_eq!(heard.iter().filter(|ap| ap.ssid.is_empty()).count(), 29);
+    assert!(heard.iter().any(|ap| ap.is_open() == Some(true)));
+    assert!(
+        heard
+            .iter()
+            .any(|ap| ap.akm.is_some_and(|a| a.any(Akm::WPS) && a.any(Akm::PSK)))
+    );
+}
+
+#[test]
+fn how_notifications_are_split_does_not_matter() {
+    let whole = recording("rx");
+    let bytes = whole.concat();
+    let expected = decode(whole);
+    assert_eq!(decode(bytes.iter().map(|b| vec![*b])), expected);
+    assert_eq!(decode([bytes]), expected);
+}
+
+#[test]
+fn a_bad_frame_does_not_stop_the_next() {
+    let mut decoder = Decoder::new();
+    decoder.push(&[0, 0, 0, 6, 0, 0, 1, 0]);
+    assert_eq!(decoder.next_message(), Some(Err(Error::Protocol(1))));
+    decoder.push(&[0, 6, 0, 1, 3, 9]);
+    assert!(matches!(
+        decoder.next_message(),
+        Some(Err(Error::Malformed(_)))
+    ));
+    let mut next = recording("rx")[0].clone();
+    next[3] = 2; // its sequence number
+    decoder.push(&next);
+    assert!(matches!(
+        decoder.next_message(),
+        Some(Ok(Message::Response { id: Some(0), .. }))
+    ));
+}
+
+#[test]
+fn a_lost_notification_is_reported_once() {
+    let mut pieces = recording("rx");
+    // Lose the end of the longest reply, as if it had come in a notification of its own.
+    let longest = pieces.iter_mut().max_by_key(|p| p.len()).unwrap();
+    longest.truncate(longest.len() / 2);
+    let mut decoder = Decoder::new();
+    let mut errors = Vec::new();
+    for piece in &pieces {
+        decoder.push(piece);
+        while let Some(message) = decoder.next_message() {
+            errors.extend(message.err());
+        }
+    }
+    assert_eq!(errors.last(), Some(&Error::OutOfStep));
+    assert_eq!(errors.iter().filter(|e| **e == Error::OutOfStep).count(), 1);
+}
+
+#[test]
+fn ordinary_json_reads_too() {
+    let entry = r#"{"ssid":"a","bssid":"02:00:00:00:00:01","freq":"5180","ch":"36","rssi":"-50"}"#;
+    let batch = parse_scan_results(format!(r#"{{"scan_result":[{entry},{entry}]}}"#).as_bytes());
+    assert_eq!((batch.access_points.len(), batch.skipped), (2, 0));
+    assert_eq!(batch.access_points[0].akm, None);
+    // One entry with no address does not cost the other.
+    let batch =
+        parse_scan_results(format!(r#"{{"scan_result":[{{"ssid":"b"}},{entry}]}}"#).as_bytes());
+    assert_eq!((batch.access_points.len(), batch.skipped), (1, 1));
+}
+
+#[test]
+fn a_bad_entry_costs_only_itself() {
+    let row = r#""freq":"2412","ch":"1","rssi":"-50","akm":"0x0000","bw":"0""#;
+    let mut body = format!("{{\"scan_result\":[\n{{\"ssid\":\"a\"b\",\"bssid\":\"02:00:00:00:00:01\",{row}}},\n{{\"ssid\":\"").into_bytes();
+    body.extend_from_slice(&[0xff, 0xfe]);
+    body.extend_from_slice(format!("\",\"bssid\":\"02:00:00:00:00:02\",{row}}},\n]}}").as_bytes());
+    let batch = parse_scan_results(&body);
+    assert_eq!(batch.skipped, 1);
+    assert_eq!(batch.access_points.len(), 1);
+    assert_eq!(batch.access_points[0].ssid, [0xff, 0xfe]);
+    assert!(batch.access_points[0].is_open() == Some(true));
+    assert_eq!(
+        parse_scan_results(b"{\"scan_result\":[\n]}"),
+        Default::default()
+    );
+}
+
+#[test]
+fn open_means_no_key_management_and_no_cipher() {
+    let open = |security: &str| {
+        let body = format!(
+            r#"{{"scan_result":[{{"bssid":"02:00:00:00:00:01","freq":"2412","ch":"1","rssi":"-50"{security}}}]}}"#
+        );
+        parse_scan_results(body.as_bytes()).access_points[0].is_open()
+    };
+    assert_eq!(open(r#","akm":"0x0000","cipher":"0x0000""#), Some(true));
+    assert_eq!(open(r#","akm":"0x0000""#), Some(true));
+    assert_eq!(open(r#","akm":"0x0200","cipher":"0x0000""#), Some(true)); // WPS alone
+    assert_eq!(open(r#","akm":"0x0000","cipher":"0x0002""#), Some(false)); // probably WEP
+    assert_eq!(open(r#","akm":"0x0002","cipher":"0x0010""#), Some(false));
+    assert_eq!(open(""), None);
+}
