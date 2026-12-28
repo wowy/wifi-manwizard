@@ -13,7 +13,7 @@ categories = ["hardware-support", "parser-implementations", "encoding"]
 include = ["src/**", "README.md", "LICENSE"]
 
 [dependencies]
-miniz_oxide = { version = "0.8", features = ["std"] }
+miniz_oxide = { version = "0.9", features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_bytes = "0.11"
 serde_json = "1"
