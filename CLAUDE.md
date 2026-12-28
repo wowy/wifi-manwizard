@@ -71,6 +71,25 @@ use the crate, the tools or the protocol document.
   an empty `Unreleased`. Before 1.0, a breaking change raises the minor version.
 - Never edit the entries of an earlier version, except to correct them.
 
+## Releasing
+
+Releases come only from `release.yml`, on a pushed `vX.Y.Z` tag. crates.io trusts that workflow, so no token is
+stored. **A published version is permanent, and so is everything in its package.**
+
+1. In a pull request, change `version` in `Cargo.toml`, run `cargo update --workspace`, and move the changelog's
+   entries as above. `tools/release-notes.sh X.Y.Z` prints the notes the release will have.
+2. Once the user has merged it, check out its merge commit, and run `tools/release-check.sh vX.Y.Z` and
+   `python3 tools/check_private.py`.
+3. When the user agrees, tag that commit and push the tag:
+   `git tag -a vX.Y.Z -m vX.Y.Z COMMIT && git push origin vX.Y.Z`.
+4. The user approves the `release` deployment on GitHub.
+
+If a run fails part way, fix the cause and rerun the failed jobs: a version already on crates.io is skipped.
+Never move or reuse a tag. If the tagged commit is wrong, release the next patch version.
+
+`include` in `Cargo.toml` lists what is packaged. `cargo package --list` shows it: check that after a change.
+Every action in `.github/` is pinned to a full commit SHA, with its version in a comment.
+
 ## Easy mistakes
 
 - **The first batch after a scan starts can be left from an earlier scan.** Drop it, after a reconnect

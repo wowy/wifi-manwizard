@@ -2,8 +2,9 @@
 //!
 //! A caller subscribes to [`NOTIFY_CHARACTERISTIC`], gives each notification to a [`Session`], and
 //! writes what it returns to [`WRITE_CHARACTERISTIC`]. Both characteristics must be looked up inside
-//! [`SERVICE`]: the Wizard has another service that repeats their UUIDs. `docs/protocol.md` is the
-//! protocol.
+//! [`SERVICE`]: the Wizard has another service that repeats their UUIDs. The
+//! [protocol document](https://github.com/wowy/wifi-manwizard/blob/main/docs/protocol.md) covers the
+//! rest.
 //!
 //! [`Decoder`], [`Request`] and [`parse_scan_results`] are what a [`Session`] is built from, for a
 //! caller that needs something else, such as reading a recording. They leave the rules of a scan to
