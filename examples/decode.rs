@@ -1,7 +1,7 @@
 //! Decode a raw recording from `tools/wizard_probe.py`: `cargo run --example decode -- FILE`.
 //! Prints one line per access point heard: address, frequency, signal and security bits.
 
-use wifiman_wizard::{Decoder, Message, parse_scan_results};
+use wifi_manwizard::{Decoder, Message, parse_scan_results};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args().nth(1).ok_or("give a -wire.jsonl file")?;

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use wifiman_wizard::{Akm, Decoder, Error, Message, Request, Width, parse_scan_results};
+use wifi_manwizard::{Akm, Decoder, Error, Message, Request, Width, parse_scan_results};
 
 const ADDRESS: [u8; 6] = [2, 0, 0, 0, 0, 0];
 
