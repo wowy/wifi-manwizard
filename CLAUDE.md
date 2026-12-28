@@ -1,4 +1,4 @@
-# wifiman-wizard
+# wifi-manwizard
 
 The Bluetooth protocol of Ubiquiti's WiFiman Wizard, a Rust crate that speaks it, and Python tools.
 Unofficial. `docs/protocol.md` is the protocol and `README.md` is for users. This file is public too.

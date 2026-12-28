@@ -1,10 +1,10 @@
 [package]
-name = "wifiman-wizard"
+name = "wifi-manwizard"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
-repository = "https://github.com/wowy/wifiman-wizard"
+repository = "https://github.com/wowy/wifi-manwizard"
 readme = "README.md"
 publish = false
 description = "Encodes requests to a WiFiman Wizard and decodes its replies. Does no Bluetooth itself."

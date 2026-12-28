@@ -1,4 +1,4 @@
-# wifiman-wizard
+# wifi-manwizard
 
 Use a Ubiquiti WiFiman Wizard (WM-W) as a Wi-Fi scanner in your own software.
 
@@ -60,14 +60,14 @@ It isn't on crates.io, so depend on the repository:
 
 ```toml
 [dependencies]
-wifiman-wizard = { git = "https://github.com/wowy/wifiman-wizard" }
+wifi-manwizard = { git = "https://github.com/wowy/wifi-manwizard" }
 ```
 
 Connect with any Bluetooth library, subscribe to `NOTIFY_CHARACTERISTIC`, and send
 `Request::TriggerScan`. Then pass each notification to something like this:
 
 ```rust
-use wifiman_wizard::{Decoder, Error, Message, Request, parse_scan_results};
+use wifi_manwizard::{Decoder, Error, Message, Request, parse_scan_results};
 
 /// Make a new one for each connection.
 #[derive(Default)]
