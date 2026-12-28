@@ -70,22 +70,35 @@ Used here:
 
 ### Settings
 
-All of these are *(app)*: none has been tried. Note the old value before changing one. Paths follow
-`/api/1.0/<mac>`.
+Paths follow `/api/1.0/<mac>`. Note the old value before changing one.
 
-- `GET /settings`: `name`, and `autoSleepTime` in milliseconds. No request to change the sleep time was
-  found.
-- `POST /settings/name` with `{"name":"..."}`: the Wizard's name
-- `POST /wifi/priority` with `{"channel":[1,6,11]}`: channels to scan first. The app sets these while it
-  compares access points, then clears them, probably with an empty list *(guess)*. Channel numbers
-  only, so 6 GHz has no form here.
+- `GET /settings`: on firmware 1.9.0 this gives `name`, `isLedEnabled`, `intervals` (holding `intStats`),
+  `homekitEnabled`, `uwsType` (the region, such as `eu` *(guess)*), `ch` (`release`, probably the kind of
+  firmware *(guess)*), and whether the reset button is blocked. The app also reads an `autoSleepTime` in
+  milliseconds, which 1.9.0 did not send. No request to change it was found.
+- `POST /wifi/priority` with `{"channel":[1,6,11]}`: channels to scan more often (below)
+- `POST /settings/name` with `{"name":"..."}`: the Wizard's name *(app)*
 
-The app holds these but was not seen to use them, so whether each is a GET or a POST is unknown:
+The rest are *(app)*. It holds these but was not seen to use them, so whether each is a GET or a POST is unknown:
 
 - `/settings/led` with `{"ledEnabled":true}`: the light
 - `/settings/intervals` with `{"intStats":10}`: seconds between status reports, which arrive as an event
   ending `/per_stats`
 - `/locate`: probably flashes the light, to find the Wizard
+
+### Priority channels
+
+Tried on firmware 1.9.0 with one channel, 11, set during a scan. A batch comes about every second:
+
+- Before, channel 11 was in 2 of 12 batches. After, it was in all 12.
+- The other channels were still scanned, and a sweep took about as long: 6 to 7 seconds.
+- **It stays set until the Wizard is turned off and on.** An empty list is answered with 200 and changes
+  nothing, though the app appears to clear it that way. Stopping the scan and reconnecting do not clear it
+  either.
+- It is not in `GET /settings`, so a client cannot tell that one is set. It should affect every app that
+  scans with the Wizard *(guess)*.
+
+Not tried: several channels at once, and whether a second list replaces the first or adds to it.
 
 ### Risky requests
 

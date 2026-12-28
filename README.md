@@ -19,8 +19,8 @@ UniFi and WiFiman are Ubiquiti's trademarks.
 
 - **Use this only with a Wizard you own.** A Wizard asks for no pairing or password, so a neighbor's
   answers too. Check that you have picked yours.
-- **Change a setting only on purpose,** and note the old value first. None of the settings in the
-  protocol document has been tried.
+- **Change a setting only on purpose,** and note the old value first. Only one in the protocol document
+  has been tried, priority channels, and it stays set until the Wizard is turned off and on.
 - **Nothing here can update the firmware, reboot, reset or lock a Wizard,** and contributions that add
   any of those won't be accepted.
 - **Never share a raw recording.** The files in `captures/` hold the names and addresses of the
