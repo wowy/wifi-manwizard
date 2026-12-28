@@ -1,8 +1,9 @@
 //! Replays scrubbed recordings of a real Wizard on firmware 1.4.0 and 1.9.0
-//! (`tools/scrub_capture.py`).
+//! (`tools/scrub_capture.py`), and tests what they do not hold.
 
 use std::collections::BTreeSet;
 
+use miniz_oxide::deflate::compress_to_vec_zlib;
 use wifi_manwizard::{
     Akm, Cipher, Decoder, Error, Message, Request, Security, Width, parse_scan_results,
     write_pieces,
@@ -161,6 +162,71 @@ fn a_bad_frame_does_not_stop_the_next() {
         decoder.next_message(),
         Some(Ok(Message::Response { id: Some(0), .. }))
     ));
+}
+
+/// What a decoder makes of a reply with this compressed body. Checks that it can read the next reply.
+fn inflate(compressed: &[u8]) -> Result<Vec<u8>, Error> {
+    let header = br#"{"type":"httpResponse","statusCode":200}"#;
+    let mut decoder = Decoder::new();
+    let mut read = |sequence: u16, flag: u8, body: &[u8]| {
+        let mut packet = sequence.to_be_bytes().to_vec();
+        packet.push(3);
+        for (part, flag, content) in [(1, 0, &header[..]), (2, flag, body)] {
+            packet.extend([part, 1, flag, 0]);
+            packet.extend((content.len() as u32).to_be_bytes());
+            packet.extend(content);
+        }
+        decoder.push(&u16::try_from(packet.len() + 2).unwrap().to_be_bytes());
+        decoder.push(&packet);
+        match decoder.next_message().unwrap()? {
+            Message::Response { body, .. } => Ok(body),
+            other => panic!("{other:?}"),
+        }
+    };
+    let result = read(0, 1, compressed);
+    assert_eq!(read(1, 0, b"{}"), Ok(b"{}".to_vec()));
+    result
+}
+
+#[test]
+fn a_damaged_compressed_body_does_not_inflate() {
+    let body = br#"{"scan_result":[]}"#;
+    let good = compress_to_vec_zlib(body, 6);
+    assert_eq!(inflate(&good), Ok(body.to_vec()));
+    for length in 1..good.len() {
+        assert_eq!(
+            inflate(&good[..length]),
+            Err(Error::Inflate),
+            "{length} bytes"
+        );
+    }
+    // The header, then the checksum at the end.
+    for at in [0, good.len() - 1] {
+        let mut bad = good.clone();
+        bad[at] ^= 1;
+        assert_eq!(inflate(&bad), Err(Error::Inflate), "byte {at}");
+    }
+}
+
+#[test]
+fn an_incomplete_huffman_table_does_not_inflate() {
+    // "a", with a table of one distance code, of 1 bit. That much is allowed.
+    let mut stream = [
+        0x78, 0x9c, 0x05, 0xc0, 0x81, 0x00, 0x00, 0x00, 0x00, 0x80, 0x20, 0xd6, 0xfc, 0x25, 0x4a,
+        0x00, 0x62, 0x00, 0x62,
+    ];
+    assert_eq!(inflate(&stream), Ok(b"a".to_vec()));
+    // Now the code has 2 bits, which leaves others with no meaning. zlib refuses this too.
+    stream[14] ^= 0x10;
+    assert_eq!(inflate(&stream), Err(Error::Inflate));
+}
+
+#[test]
+fn a_body_inflates_to_1_mib_at_most() {
+    const LIMIT: usize = 1 << 20;
+    let zeros = |length| compress_to_vec_zlib(&vec![0; length], 6);
+    assert_eq!(inflate(&zeros(LIMIT)).map(|b| b.len()), Ok(LIMIT));
+    assert_eq!(inflate(&zeros(LIMIT + 1)), Err(Error::Inflate));
 }
 
 #[test]
