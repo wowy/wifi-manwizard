@@ -57,6 +57,20 @@ cargo run --example decode -- captures/DATE-wire.jsonl
 2. Add a test to `tests/recording.rs` for what is new in it.
 3. Update `docs/protocol.md`, and the README's status.
 
+## Changelog
+
+`CHANGELOG.md` follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). It is for the people who
+use the crate, the tools or the protocol document.
+
+- Add an entry under `Unreleased` in the same pull request as the change. Skip what those people would not
+  notice, such as tests, CI and refactoring.
+- Use only its headings, in this order: Added, Changed, Deprecated, Removed, Fixed, Security. Leave out empty
+  ones.
+- Say what changed for the reader, not how. Start one that breaks the API with **Breaking:**.
+- When `version` in `Cargo.toml` changes, move the entries to a heading such as `## 0.2.0 - 2026-12-28`, under
+  an empty `Unreleased`. Before 1.0, a breaking change raises the minor version.
+- Never edit the entries of an earlier version, except to correct them.
+
 ## Easy mistakes
 
 - **The first batch after a scan starts can be left from an earlier scan.** Drop it, after a reconnect
