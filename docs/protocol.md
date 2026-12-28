@@ -63,7 +63,7 @@ Used here:
 - `GET /api/version`: `apiVersion` (the app accepts only `1.0`) and `fwv`, the firmware version
 - `GET /api/1.0/<mac>`: device details
 - `GET /api/1.0/<mac>/stats`: `battery` (percent), `chargingState`, `powerSource`, `isLowBattery`,
-  `signalDbm` (of the Bluetooth link *(guess)*), `uptime`
+  `signalDbm` (of the Bluetooth link *(guess)*), `uptime` (milliseconds)
 - `POST /api/1.0/<mac>/wifi/trigger_scan`
 - `POST /api/1.0/<mac>/wifi/stop_scan`: the app sends this only to newer firmware, from about 1.1.3 *(app)*
 - `GET /api/1.0/<mac>/wifi/get_scan_result`

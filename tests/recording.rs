@@ -3,7 +3,10 @@
 
 use std::collections::BTreeSet;
 
-use wifi_manwizard::{Akm, Decoder, Error, Message, Request, Width, parse_scan_results};
+use wifi_manwizard::{
+    Akm, Cipher, Decoder, Error, Message, Request, Security, Width, parse_scan_results,
+    write_pieces,
+};
 
 const ADDRESS: [u8; 6] = [2, 0, 0, 0, 0, 0];
 
@@ -161,6 +164,32 @@ fn a_bad_frame_does_not_stop_the_next() {
 }
 
 #[test]
+fn a_frame_too_short_for_a_sequence_number_is_lost_data_however_it_is_split() {
+    for short in [&[0, 2][..], &[0, 3, 0]] {
+        let bytes = [short, &[0, 6, 0, 1, 3, 9]].concat();
+        for size in 1..=bytes.len() {
+            let mut decoder = Decoder::new();
+            let mut results = Vec::new();
+            for piece in bytes.chunks(size) {
+                decoder.push(piece);
+                results.extend(std::iter::from_fn(|| decoder.next_message()));
+            }
+            assert_eq!(results, [Err(Error::OutOfStep)], "{short:?} by {size}");
+        }
+    }
+}
+
+#[test]
+fn pieces_fit_the_connection_and_make_up_the_frame() {
+    let frame = vec![7; 1300];
+    for (mtu, longest) in [(0, 20), (23, 20), (247, 244), (515, 512), (517, 512)] {
+        let pieces: Vec<_> = write_pieces(&frame, mtu).collect();
+        assert_eq!(pieces.iter().map(|p| p.len()).max(), Some(longest));
+        assert_eq!(pieces.concat(), frame);
+    }
+}
+
+#[test]
 fn a_lost_notification_is_reported_once() {
     let mut pieces = recording("rx");
     // Lose the end of the longest reply, as if it had come in a notification of its own.
@@ -221,4 +250,39 @@ fn open_means_no_key_management_and_no_cipher() {
     assert_eq!(open(r#","akm":"0x0000","cipher":"0x0002""#), Some(false)); // probably WEP
     assert_eq!(open(r#","akm":"0x0002","cipher":"0x0010""#), Some(false));
     assert_eq!(open(""), None);
+}
+
+#[test]
+fn security_is_the_strongest_kind_offered() {
+    let read = |security: &str| {
+        let body = format!(
+            r#"{{"scan_result":[{{"bssid":"02:00:00:00:00:01","freq":"2412","ch":"1","rssi":"-50"{security}}}]}}"#
+        );
+        parse_scan_results(body.as_bytes()).access_points.remove(0)
+    };
+    for (akm, cipher, expected) in [
+        ("0x0000", "0x0000", Security::Open),
+        ("0x0200", "0x0000", Security::Open), // WPS alone
+        ("0x0000", "0x0002", Security::Wep),
+        ("0x0200", "0x0002", Security::Wep),
+        ("0x0002", "0x0010", Security::Psk),
+        ("0x0042", "0x0010", Security::Psk), // and its fast transition
+        ("0x0202", "0x0014", Security::Psk), // and WPS
+        ("0x0402", "0x0010", Security::PskSae),
+        ("0x0400", "0x0010", Security::Sae),
+        ("0x0001", "0x0010", Security::Enterprise),
+        ("0x0080", "0x0010", Security::Enterprise),
+        ("0x10000", "0x0000", Security::Enterprise), // Suite B
+        ("0x400000", "0x0010", Security::Owe),
+        ("0x8000", "0x0010", Security::Unknown),
+        ("nonsense", "0x0010", Security::Unknown),
+    ] {
+        let ap = read(&format!(r#","akm":"{akm}","cipher":"{cipher}""#));
+        assert_eq!(ap.security(), expected, "{akm} {cipher}");
+    }
+    assert_eq!(read("").security(), Security::Unknown);
+    // Firmware 1.4.0 sends no cipher.
+    assert_eq!(read(r#","akm":"0x0000""#).security(), Security::Open);
+    let mixed = read(r#","akm":"0x0002","cipher":"0x0014""#).cipher.unwrap();
+    assert!(mixed.any(Cipher::TKIP) && mixed.any(Cipher::CCMP));
 }

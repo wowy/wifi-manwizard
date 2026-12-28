@@ -42,10 +42,14 @@ cargo run --example decode -- captures/DATE-wire.jsonl
 ## Layout
 
 - `src/wire.rs`: frames, packets, messages and requests. `src/scan.rs`: a batch of results.
+  `src/reply.rs`: the version and stats replies. `src/session.rs`: a connection's requests and the rules
+  of a scan, built on the others.
 - `tests/recording.rs` replays the scrubbed recordings in `tests/data/`, one per firmware version.
+  `tests/session.rs` replays them through a `Session`, and tests what no recording holds.
 - `tests/test_tools.py` tests the privacy check and the scrubber.
 - The README's Rust example is compiled as a test, through `src/lib.rs`.
-- The crate does no Bluetooth and no I/O, so it works on a phone. Keep it so.
+- The crate does no Bluetooth, no I/O and reads no clock, so it works on a phone. Keep it so.
+- No `Debug` or error text may hold a network's name or address, or the Wizard's: apps log them.
 
 ## Adding a firmware version
 
@@ -56,8 +60,8 @@ cargo run --example decode -- captures/DATE-wire.jsonl
 ## Easy mistakes
 
 - **The first batch after a scan starts can be left from an earlier scan.** Drop it, after a reconnect
-  too.
-- **After `Error::OutOfStep`, reconnect and make a new `Decoder`.** Nothing later on that connection
+  too. `Session` does.
+- **After `Error::OutOfStep`, reconnect and make a new `Session` or `Decoder`.** Nothing later on that connection
   can be read.
 - **Look characteristics up inside the service.** A second service repeats their UUIDs.
 - The body of a scan result is not strict JSON: a comma follows the last entry.

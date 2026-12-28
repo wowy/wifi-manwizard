@@ -63,48 +63,56 @@ It isn't on crates.io, so depend on the repository:
 wifi-manwizard = { git = "https://github.com/wowy/wifi-manwizard" }
 ```
 
-Connect with any Bluetooth library, subscribe to `NOTIFY_CHARACTERISTIC`, and send
-`Request::TriggerScan`. Then pass each notification to something like this:
+Connect with any Bluetooth library, and look both characteristics up inside `SERVICE`: the Wizard has a
+second service that repeats their UUIDs. Subscribe to `NOTIFY_CHARACTERISTIC`, make a `Session` with the
+address from the advertisement's `ADDRESS_SERVICE_DATA`, and call `start`. Then pass each notification to
+something like this:
 
 ```rust
-use wifi_manwizard::{Decoder, Error, Message, Request, parse_scan_results};
+use wifi_manwizard::{Event, Session, write_pieces};
 
-/// Make a new one for each connection.
-#[derive(Default)]
-struct Scan {
-    decoder: Decoder,
-    dropped_first: bool,
-}
-
-impl Scan {
-    /// Returns false when data was lost: reconnect and start again with a new `Scan`.
-    fn notified(&mut self, bytes: &[u8], mut send: impl FnMut(Request)) -> bool {
-        self.decoder.push(bytes);
-        while let Some(message) = self.decoder.next_message() {
-            match message {
-                Ok(Message::ScanDone) => send(Request::ScanResults),
-                Ok(Message::Response { body, .. }) if body.starts_with(br#"{"scan_result""#) => {
-                    // The first batch can be left over from an earlier scan, of any age.
-                    if !std::mem::replace(&mut self.dropped_first, true) {
-                        continue;
-                    }
-                    for ap in parse_scan_results(&body).access_points {
-                        println!("{} MHz {} dBm", ap.freq_mhz, ap.rssi);
-                    }
-                }
-                Ok(_) => {}
-                Err(Error::OutOfStep) => return false,
-                Err(error) => eprintln!("{error}"),
-            }
-        }
-        true
+/// Call this for each notification, and with no bytes after `start` or `stop`, to send what they ask.
+/// Returns false when data was lost: reconnect and start again with a new `Session`.
+fn notified(
+    session: &mut Session,
+    bytes: &[u8],
+    now_ms: u64,
+    mtu: u16,
+    mut write: impl FnMut(&[u8]),
+) -> bool {
+    session.notified(bytes, now_ms);
+    while let Some(frame) = session.next_write() {
+        // To WRITE_CHARACTERISTIC, each with response, in order.
+        write_pieces(&frame, mtu).for_each(&mut write);
     }
+    while let Some(event) = session.next_event() {
+        match event {
+            Event::Batch(batch) => {
+                for ap in batch.access_points {
+                    println!("{} MHz {} dBm {:?}", ap.freq_mhz, ap.rssi, ap.security());
+                }
+            }
+            Event::Lost => return false,
+            other => println!("{other:?}"),
+        }
+    }
+    true
 }
 ```
 
-`send` writes what `Request::encode` returns to `WRITE_CHARACTERISTIC`. Look both characteristics up
-inside `SERVICE`, since the Wizard has a second service that repeats their UUIDs. Send
-`Request::StopScan` when you are done, or the Wizard goes on scanning.
+- **The session handles the scan:** it fetches each batch, and drops the first after a start, which can be
+  left over from an earlier scan, of any age.
+- **Timeouts and reconnecting are yours.** A batch comes about every second, so reconnect when none has
+  come for several.
+- **Call `stop` when you are done,** or the Wizard goes on scanning.
+- **A batch says when it was heard,** from `heard_from_ms` to `heard_to_ms`. If you are moving, place it by
+  those and not by when it arrived.
+- **`security()` cannot tell WPA from WPA2,** since the Wizard uses the same bits for both.
+- **`Debug` output leaves out network names and addresses,** so logging these types is safe. Public fields
+  hold them.
+
+To read a recording, or run the requests yourself, use `Decoder` and `Request` instead, as
+[`examples/decode.rs`](examples/decode.rs) does.
 
 ## How the protocol was worked out
 
