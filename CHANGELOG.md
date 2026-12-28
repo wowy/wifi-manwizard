@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-28
+
+### Added
+
+- The crate is on [crates.io](https://crates.io/crates/wifi-manwizard): `cargo add wifi-manwizard`.
+
 ### Changed
 
 - In the protocol document: `akm` bits 6 and 11, fast transition for PSK and SAE, are confirmed on firmware

@@ -1,5 +1,8 @@
 # wifi-manwizard
 
+[![wifi-manwizard on crates.io](https://img.shields.io/crates/v/wifi-manwizard.svg)](https://crates.io/crates/wifi-manwizard)
+[![docs.rs](https://img.shields.io/docsrs/wifi-manwizard)](https://docs.rs/wifi-manwizard)
+
 Use a Ubiquiti WiFiman Wizard (WM-W) as a Wi-Fi scanner in your own software.
 
 The Wizard is a small battery-powered Wi-Fi scanner that Ubiquiti's WiFiman app reads over Bluetooth.
@@ -56,12 +59,12 @@ ignores.
 
 ## Use the crate
 
-It isn't on crates.io, so depend on the repository:
-
-```toml
-[dependencies]
-wifi-manwizard = { git = "https://github.com/wowy/wifi-manwizard" }
+```sh
+cargo add wifi-manwizard
 ```
+
+The full API is on [docs.rs](https://docs.rs/wifi-manwizard). Before 1.0, a minor version (0.2 to 0.3) may
+break the API, and a patch release (0.2.0 to 0.2.1) won't.
 
 Connect with any Bluetooth library, and look both characteristics up inside `SERVICE`: the Wizard has a
 second service that repeats their UUIDs. Subscribe to `NOTIFY_CHARACTERISTIC`, make a `Session` with the
