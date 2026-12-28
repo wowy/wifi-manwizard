@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A frame too short to hold a sequence number is always `Error::OutOfStep`. The result used to depend on how
   the notifications were split.
+- `AccessPoint::is_open` gives `None`, and not `Some(true)`, for a network with no key management whose cipher
+  did not read.
 
 ## 0.1.0 - 2026-12-27
 

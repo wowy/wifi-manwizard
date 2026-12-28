@@ -154,6 +154,9 @@ gives its age.
 - **TKIP does not mean WPA.** A WPA2-only network with TKIP gives bit 1 and the TKIP cipher.
 - Not known: what a network that takes both WPA and WPA2 gives, what WPA with 802.1X gives, and whether
   1.4.0 uses bit 26.
+- Not known: what a network with SAE-EXT-KEY gives. That is a WPA3 mode from Wi-Fi 7, and `wpa_supplicant`
+  uses bit 26 for it.
+- Not known: whether a batch that is announced but never fetched is lost or comes with the next one.
 
 ## How it compares with a phone
 
