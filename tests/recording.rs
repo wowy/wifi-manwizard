@@ -265,23 +265,27 @@ fn security_is_the_strongest_kind_offered() {
         parse_scan_results(body.as_bytes()).access_points.remove(0)
     };
     for (akm, cipher, expected) in [
-        ("0x0000", "0x0000", Security::Open),
-        ("0x0200", "0x0000", Security::Open), // WPS alone
-        ("0x0000", "0x0002", Security::Wep),
-        ("0x0200", "0x0002", Security::Wep),
-        // Firmware 1.9.0 sent these for networks set up to be WPA only and WPA2 only.
+        // Firmware 1.9.0 sent these for networks set up to test it.
         ("0x4000000", "0x0004", Security::WpaPsk),
         ("0x4000000", "0x0010", Security::WpaPsk),
         ("0x0002", "0x0010", Security::Wpa2Psk),
         ("0x0002", "0x0004", Security::Wpa2Psk),
         ("0x0100", "0x0010", Security::Wpa2Psk), // protected management frames required
-        ("0x4000002", "0x0014", Security::WpaWpa2Psk),
-        ("0x0042", "0x0010", Security::Wpa2Psk), // and its fast transition
-        ("0x0202", "0x0014", Security::Wpa2Psk), // and WPS
-        ("0x0402", "0x0010", Security::PskSae),
+        ("0x0042", "0x0010", Security::Wpa2Psk), // fast transition
         ("0x0400", "0x0010", Security::Sae),
+        ("0x0c00", "0x0010", Security::Sae), // fast transition
+        ("0x0402", "0x0010", Security::PskSae),
+        ("0x0c02", "0x0010", Security::PskSae), // fast transition for SAE alone
+        // The Wizard sent these for other networks.
+        ("0x0000", "0x0000", Security::Open),
+        ("0x0202", "0x0014", Security::Wpa2Psk), // and WPS
         ("0x0001", "0x0010", Security::Enterprise),
         ("0x0080", "0x0010", Security::Enterprise),
+        // These have not been seen.
+        ("0x0200", "0x0000", Security::Open), // WPS alone
+        ("0x0000", "0x0002", Security::Wep),
+        ("0x0200", "0x0002", Security::Wep),
+        ("0x4000002", "0x0014", Security::WpaWpa2Psk),
         ("0x10000", "0x0000", Security::Enterprise), // Suite B
         ("0x4000400", "0x0010", Security::Sae),      // bit 26 may be a newer SAE here
         ("0x400000", "0x0010", Security::Owe),

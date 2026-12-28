@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+
+- In the protocol document: `akm` bits 6 and 11, fast transition for PSK and SAE, are confirmed on firmware
+  1.9.0. They were guesses.
+
 ## 0.2.0 - 2026-12-28
 
 ### Added

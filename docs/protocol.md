@@ -145,9 +145,9 @@ gives its age.
 - Checked against an Android phone's own scan: bit 0 is 802.1X, bit 1 PSK, bit 10 SAE. `0x0402` is WPA2/WPA3
   mixed. Bit 9 is WPS, and 0 is open. The open and WPS checks rest on one network each.
 - Checked on 1.9.0 against networks set up for it: bit 26 is WPA-only PSK, bit 8 is PSK with SHA-256, and
-  WPA2-only PSK is bit 1.
-- *(guess)* 5 and 6: fast-transition 802.1X and PSK. 7: 802.1X with SHA-256. 11: FT-SAE. 16, 17
-  and 24: Suite B. 22: OWE.
+  WPA2-only PSK is bit 1. Bit 6 is fast-transition PSK and bit 11 fast-transition SAE, each beside the
+  plain one: `0x0042` and `0x0c00`.
+- *(guess)* 5: fast-transition 802.1X. 7: 802.1X with SHA-256. 16, 17 and 24: Suite B. 22: OWE.
 - No WEP or OWE network was in range to check. *(guess)* WEP shows as `akm` 0 with a `cipher` other
   than 0, so check both before calling a network open. On 1.4.0, which sends no `cipher`, it would
   look open.
