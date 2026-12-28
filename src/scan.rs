@@ -49,7 +49,7 @@ impl AccessPoint {
         if akm.any(Akm::OWE) {
             Security::Owe
         } else if akm.any(Akm::SAE) {
-            if akm.any(Akm::PSK) {
+            if akm.any(Akm::PSK) || akm.any(Akm::WPA_PSK) {
                 Security::PskSae
             } else {
                 Security::Sae
@@ -57,7 +57,13 @@ impl AccessPoint {
         } else if akm.any(Akm::ENTERPRISE) || akm.any(Akm::SUITE_B) {
             Security::Enterprise
         } else if akm.any(Akm::PSK) {
-            Security::Psk
+            if akm.any(Akm::WPA_PSK) {
+                Security::WpaWpa2Psk
+            } else {
+                Security::Wpa2Psk
+            }
+        } else if akm.any(Akm::WPA_PSK) {
+            Security::WpaPsk
         } else {
             match self.is_open() {
                 Some(true) => Security::Open,
@@ -91,27 +97,37 @@ pub enum Security {
     Wep,
     /// Enhanced Open. Its bit is a guess: no such network has been in range to check.
     Owe,
-    /// WPA or WPA2 Personal. The Wizard uses the same bits for both, so this cannot say which.
-    Psk,
-    /// WPA3 Personal that also takes [`Self::Psk`].
+    /// WPA Personal, the first version. How the Wizard reports a network that takes WPA2 as well has
+    /// not been seen, so this may be one.
+    WpaPsk,
+    /// WPA2 Personal. As with [`Self::WpaPsk`], it may take WPA as well.
+    Wpa2Psk,
+    /// WPA and WPA2 Personal both. This is a guess: no network has been seen with both bits.
+    WpaWpa2Psk,
+    /// WPA3 Personal that also takes WPA2.
     PskSae,
     /// WPA3 Personal alone.
     Sae,
-    /// 802.1X, of any WPA version.
+    /// WPA2 or WPA3 with 802.1X. The first WPA's bit for it is not known, so that probably reads as
+    /// [`Self::Unknown`].
     Enterprise,
     /// Its key management was not sent, did not read or is not known here.
     Unknown,
 }
 
-/// The key managements an access point offers, as `wpa_supplicant`'s `WPA_KEY_MGMT_*` bits.
+/// The key managements an access point offers, as `wpa_supplicant`'s `WPA_KEY_MGMT_*` bits but for
+/// [`Self::WPA_PSK`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Akm(pub u32);
 
 impl Akm {
-    /// WPA or WPA2 Enterprise: 802.1X, its fast transition and its SHA-256 form.
+    /// WPA2 Enterprise: 802.1X, its fast transition and its SHA-256 form.
     pub const ENTERPRISE: Self = Self(1 | 1 << 5 | 1 << 7);
-    /// WPA or WPA2 Personal: PSK, its fast transition and its SHA-256 form.
+    /// WPA2 Personal: PSK, its fast transition and its SHA-256 form.
     pub const PSK: Self = Self(1 << 1 | 1 << 6 | 1 << 8);
+    /// WPA Personal, the first version. This bit is the Wizard's own: `wpa_supplicant` uses it for
+    /// something else.
+    pub const WPA_PSK: Self = Self(1 << 26);
     /// Wi-Fi Protected Setup, which is offered beside a key management and is not one itself.
     pub const WPS: Self = Self(1 << 9);
     /// WPA3 Personal: SAE and its fast transition.
@@ -133,7 +149,7 @@ impl Akm {
 pub struct Cipher(pub u32);
 
 impl Cipher {
-    /// TKIP, from the first WPA.
+    /// TKIP. It came with the first WPA, but a WPA2 network can offer it too.
     pub const TKIP: Self = Self(1 << 2);
     /// CCMP, which is AES.
     pub const CCMP: Self = Self(1 << 4);

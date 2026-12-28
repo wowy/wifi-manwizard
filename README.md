@@ -107,7 +107,7 @@ fn notified(
 - **Call `stop` when you are done,** or the Wizard goes on scanning.
 - **A batch says when it was heard,** from `heard_from_ms` to `heard_to_ms`. If you are moving, place it by
   those and not by when it arrived.
-- **`security()` cannot tell WPA from WPA2,** since the Wizard uses the same bits for both.
+- **`security()` tells WPA from WPA2 on firmware 1.9.0,** but a network that takes both may read as either.
 - **`Debug` output leaves out network names and addresses,** so logging these types is safe. Public fields
   hold them.
 
