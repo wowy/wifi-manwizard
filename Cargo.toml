@@ -6,8 +6,11 @@ rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/wowy/wifi-manwizard"
 readme = "README.md"
-publish = false
 description = "Encodes requests to a WiFiman Wizard and decodes its replies. Does no Bluetooth itself."
+keywords = ["wifi", "bluetooth", "scanner", "wifiman", "ubiquiti"]
+categories = ["hardware-support", "parser-implementations", "encoding"]
+# Recordings, their tests and the Python tools stay out of the package.
+include = ["src/**", "README.md", "LICENSE"]
 
 [dependencies]
 miniz_oxide = { version = "0.8", features = ["std"] }
