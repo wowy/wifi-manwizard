@@ -63,7 +63,7 @@ Used here:
 - `GET /api/version`: `apiVersion` (the app accepts only `1.0`) and `fwv`, the firmware version
 - `GET /api/1.0/<mac>`: device details
 - `GET /api/1.0/<mac>/stats`: `battery` (percent), `chargingState`, `powerSource`, `isLowBattery`,
-  `signalDbm` (of the Bluetooth link *(guess)*), `uptime`
+  `signalDbm` (of the Bluetooth link *(guess)*), `uptime` (milliseconds)
 - `POST /api/1.0/<mac>/wifi/trigger_scan`
 - `POST /api/1.0/<mac>/wifi/stop_scan`: the app sends this only to newer firmware, from about 1.1.3 *(app)*
 - `GET /api/1.0/<mac>/wifi/get_scan_result`
@@ -140,16 +140,23 @@ gives its age.
 
 ### Security bits
 
-`akm` uses `wpa_supplicant`'s `WPA_KEY_MGMT_*` bits.
+`akm` uses `wpa_supplicant`'s `WPA_KEY_MGMT_*` bits, except for bit 26.
 
 - Checked against an Android phone's own scan: bit 0 is 802.1X, bit 1 PSK, bit 10 SAE. `0x0402` is WPA2/WPA3
   mixed. Bit 9 is WPS, and 0 is open. The open and WPS checks rest on one network each.
-- *(guess)* 5 and 6: fast-transition 802.1X and PSK. 7 and 8: their SHA-256 forms. 11: FT-SAE. 16, 17
+- Checked on 1.9.0 against networks set up for it: bit 26 is WPA-only PSK, bit 8 is PSK with SHA-256, and
+  WPA2-only PSK is bit 1.
+- *(guess)* 5 and 6: fast-transition 802.1X and PSK. 7: 802.1X with SHA-256. 11: FT-SAE. 16, 17
   and 24: Suite B. 22: OWE.
 - No WEP or OWE network was in range to check. *(guess)* WEP shows as `akm` 0 with a `cipher` other
   than 0, so check both before calling a network open. On 1.4.0, which sends no `cipher`, it would
   look open.
-- WPA and WPA2 share bits, and no field tells them apart.
+- **TKIP does not mean WPA.** A WPA2-only network with TKIP gives bit 1 and the TKIP cipher.
+- Not known: what a network that takes both WPA and WPA2 gives, what WPA with 802.1X gives, and whether
+  1.4.0 uses bit 26.
+- Not known: what a network with SAE-EXT-KEY gives. That is a WPA3 mode from Wi-Fi 7, and `wpa_supplicant`
+  uses bit 26 for it.
+- Not known: whether a batch that is announced but never fetched is lost or comes with the next one.
 
 ## How it compares with a phone
 

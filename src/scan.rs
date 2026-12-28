@@ -1,9 +1,12 @@
 //! A batch of scan results.
 
+use std::fmt;
+
 use serde::Deserialize;
 
-/// An access point the Wizard heard.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An access point the Wizard heard. Its `Debug` leaves out the address and name.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AccessPoint {
     /// Its address.
     pub bssid: [u8; 6],
@@ -17,15 +20,63 @@ pub struct AccessPoint {
     pub rssi: i16,
     /// Its key management, or `None` when the Wizard gave none that reads.
     pub akm: Option<Akm>,
-    /// Its ciphers as a bit mask: bit 2 is TKIP and bit 4 CCMP. `None` on firmware 1.4.0, which
-    /// sends none.
-    pub cipher: Option<u32>,
+    /// Its ciphers, or `None` when they did not read, and on firmware 1.4.0, which sends none.
+    pub cipher: Option<Cipher>,
+    cipher_unread: bool,
     /// The channel width in use, when known.
     pub width: Option<Width>,
 }
 
+impl fmt::Debug for AccessPoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AccessPoint")
+            .field("freq_mhz", &self.freq_mhz)
+            .field("channel", &self.channel)
+            .field("rssi", &self.rssi)
+            .field("akm", &self.akm)
+            .field("cipher", &self.cipher)
+            .field("width", &self.width)
+            .finish_non_exhaustive()
+    }
+}
+
 impl AccessPoint {
-    /// Whether it is unencrypted, or `None` when its key management did not read.
+    /// Its security, from [`Self::akm`] and [`Self::cipher`]. The strongest kind it offers wins.
+    #[must_use]
+    pub fn security(&self) -> Security {
+        let Some(akm) = self.akm else {
+            return Security::Unknown;
+        };
+        if akm.any(Akm::OWE) {
+            Security::Owe
+        } else if akm.any(Akm::SAE) {
+            // Not `WPA_PSK`: see its note.
+            if akm.any(Akm::PSK) {
+                Security::PskSae
+            } else {
+                Security::Sae
+            }
+        } else if akm.any(Akm::ENTERPRISE) || akm.any(Akm::SUITE_B) {
+            Security::Enterprise
+        } else if akm.any(Akm::PSK) {
+            if akm.any(Akm::WPA_PSK) {
+                Security::WpaWpa2Psk
+            } else {
+                Security::Wpa2Psk
+            }
+        } else if akm.any(Akm::WPA_PSK) {
+            Security::WpaPsk
+        } else {
+            match self.is_open() {
+                Some(true) => Security::Open,
+                // No key management but WPS, so the cipher is what keeps it from being open.
+                Some(false) if akm.0 & !Akm::WPS.0 == 0 => Security::Wep,
+                _ => Security::Unknown,
+            }
+        }
+    }
+
+    /// Whether it is unencrypted, or `None` when what would say so did not read.
     ///
     /// Open means no key management, whether or not it offers WPS, and no cipher. A cipher alone
     /// is probably WEP, which has not been in range to check. Firmware 1.4.0 sends no cipher, so
@@ -33,37 +84,96 @@ impl AccessPoint {
     #[must_use]
     pub fn is_open(&self) -> Option<bool> {
         let akm = self.akm?;
-        Some(akm.0 & !Akm::WPS == 0 && self.cipher.unwrap_or(0) == 0)
+        if akm.0 & !Akm::WPS.0 != 0 {
+            Some(false)
+        } else if self.cipher_unread {
+            None
+        } else {
+            Some(self.cipher.is_none_or(|c| c.0 == 0))
+        }
     }
 }
 
-/// The key managements an access point offers, as `wpa_supplicant`'s `WPA_KEY_MGMT_*` bits.
+/// What [`AccessPoint::security`] makes of an access point's key management and ciphers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Security {
+    /// Unencrypted. On firmware 1.4.0, which sends no cipher, a WEP network would probably read
+    /// as this too.
+    Open,
+    /// A cipher but no key management. This is a guess: no WEP network has been in range to check.
+    Wep,
+    /// Enhanced Open. Its bit is a guess: no such network has been in range to check.
+    Owe,
+    /// WPA Personal, the first version. How the Wizard reports a network that takes WPA2 as well has
+    /// not been seen, so this may be one. See [`Akm::WPA_PSK`] for another doubt.
+    WpaPsk,
+    /// WPA2 Personal. As with [`Self::WpaPsk`], it may take WPA as well.
+    Wpa2Psk,
+    /// WPA and WPA2 Personal both. This is a guess: no network has been seen with both bits.
+    WpaWpa2Psk,
+    /// WPA3 Personal that also takes WPA2.
+    PskSae,
+    /// WPA3 Personal alone.
+    Sae,
+    /// WPA2 or WPA3 with 802.1X. The first WPA's bit for it is not known, so that probably reads as
+    /// [`Self::Unknown`].
+    Enterprise,
+    /// Its key management was not sent, did not read or is not known here, or it has none and its
+    /// cipher did not read.
+    Unknown,
+}
+
+/// The key managements an access point offers, as `wpa_supplicant`'s `WPA_KEY_MGMT_*` bits but for
+/// [`Self::WPA_PSK`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Akm(pub u32);
 
 impl Akm {
-    /// WPA or WPA2 Enterprise: 802.1X, its fast transition and its SHA-256 form.
-    pub const ENTERPRISE: u32 = 1 | 1 << 5 | 1 << 7;
-    /// WPA or WPA2 Personal: PSK, its fast transition and its SHA-256 form.
-    pub const PSK: u32 = 1 << 1 | 1 << 6 | 1 << 8;
+    /// WPA2 Enterprise: 802.1X, its fast transition and its SHA-256 form.
+    pub const ENTERPRISE: Self = Self(1 | 1 << 5 | 1 << 7);
+    /// WPA2 Personal: PSK, its fast transition and its SHA-256 form.
+    pub const PSK: Self = Self(1 << 1 | 1 << 6 | 1 << 8);
+    /// WPA Personal, the first version. This bit is the Wizard's own: `wpa_supplicant` uses it for
+    /// SAE-EXT-KEY, a form of WPA3 Personal that Wi-Fi 7 brought. What the Wizard sends for that has not
+    /// been seen, so beside [`Self::SAE`] this may not mean WPA.
+    pub const WPA_PSK: Self = Self(1 << 26);
     /// Wi-Fi Protected Setup, which is offered beside a key management and is not one itself.
-    pub const WPS: u32 = 1 << 9;
+    pub const WPS: Self = Self(1 << 9);
     /// WPA3 Personal: SAE and its fast transition.
-    pub const SAE: u32 = 1 << 10 | 1 << 11;
+    pub const SAE: Self = Self(1 << 10 | 1 << 11);
     /// WPA3 Enterprise's 192-bit mode: Suite B and its fast transition.
-    pub const SUITE_B: u32 = 1 << 16 | 1 << 17 | 1 << 24;
+    pub const SUITE_B: Self = Self(1 << 16 | 1 << 17 | 1 << 24);
     /// Enhanced Open.
-    pub const OWE: u32 = 1 << 22;
+    pub const OWE: Self = Self(1 << 22);
 
-    /// Whether it offers any of `bits`.
+    /// Whether it offers any of `those`.
     #[must_use]
-    pub const fn any(self, bits: u32) -> bool {
-        self.0 & bits != 0
+    pub const fn any(self, those: Self) -> bool {
+        self.0 & those.0 != 0
+    }
+}
+
+/// The ciphers an access point offers, as the Wizard's own bits, which are not `wpa_supplicant`'s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Cipher(pub u32);
+
+impl Cipher {
+    /// TKIP. It came with the first WPA, but a WPA2 network can offer it too.
+    pub const TKIP: Self = Self(1 << 2);
+    /// CCMP, which is AES.
+    pub const CCMP: Self = Self(1 << 4);
+
+    /// Whether it offers any of `those`.
+    #[must_use]
+    pub const fn any(self, those: Self) -> bool {
+        self.0 & those.0 != 0
     }
 }
 
 /// A channel width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Width {
     /// 20 MHz.
     Mhz20,
@@ -79,6 +189,7 @@ pub enum Width {
 
 /// What [`parse_scan_results`] read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ScanResults {
     /// The access points, in the Wizard's order.
     pub access_points: Vec<AccessPoint>,
@@ -152,6 +263,7 @@ fn read_body(body: &[u8]) -> Option<Body> {
 }
 
 fn read_row(row: Row) -> Option<AccessPoint> {
+    let cipher = row.cipher.as_deref().map(read_hex);
     Some(AccessPoint {
         bssid: read_address(&row.bssid)?,
         ssid: row.ssid,
@@ -159,7 +271,8 @@ fn read_row(row: Row) -> Option<AccessPoint> {
         channel: row.ch.parse().ok()?,
         rssi: row.rssi.parse().ok()?,
         akm: row.akm.as_deref().and_then(read_hex).map(Akm),
-        cipher: row.cipher.as_deref().and_then(read_hex),
+        cipher: cipher.flatten().map(Cipher),
+        cipher_unread: cipher == Some(None),
         width: row.bw.and_then(|text| match text.as_str() {
             "0" => Some(Width::Mhz20),
             "1" => Some(Width::Mhz40),

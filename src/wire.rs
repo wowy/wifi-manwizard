@@ -8,11 +8,21 @@ const PROTOCOL_MESSAGE: u8 = 3;
 const PART_HEADER: u8 = 1;
 const PART_BODY: u8 = 2;
 const FORMAT_JSON: u8 = 1;
+/// The shortest frame: its length, then a sequence number.
+const MIN_FRAME: usize = 4;
+/// The most one write carries, whatever the MTU.
+const MAX_WRITE: usize = 512;
 /// A batch of 15 access points inflates to under 4 KB. This only stops a hostile peer.
 const MAX_INFLATED: usize = 1 << 20;
 
+/// The ends of the names of the events seen or known of, besides a batch's.
+const KNOWN_EVENTS: [&str; 1] = ["/per_stats"];
+
 /// Why a frame could not be read. After any but [`Error::OutOfStep`] the [`Decoder`] can go on.
+///
+/// None of these quote what was received, so an error is safe to log.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     /// The frame ended early, or its parts were not a header then a body.
     Malformed(&'static str),
@@ -23,8 +33,8 @@ pub enum Error {
     Protocol(u8),
     /// A compressed part did not inflate.
     Inflate,
-    /// The header or body was not the JSON expected.
-    Json(String),
+    /// This was not the JSON expected.
+    Json(&'static str),
 }
 
 impl fmt::Display for Error {
@@ -34,7 +44,7 @@ impl fmt::Display for Error {
             Self::OutOfStep => f.write_str("bytes are missing from the connection"),
             Self::Protocol(id) => write!(f, "unexpected packet protocol {id}"),
             Self::Inflate => f.write_str("a compressed part did not inflate"),
-            Self::Json(why) => write!(f, "unexpected JSON: {why}"),
+            Self::Json(what) => write!(f, "unexpected JSON: {what}"),
         }
     }
 }
@@ -43,6 +53,7 @@ impl std::error::Error for Error {}
 
 /// A request the Wizard answers with a [`Message::Response`] of the same id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Request {
     /// The API and firmware versions.
     Version,
@@ -60,7 +71,7 @@ pub enum Request {
 }
 
 impl Request {
-    /// The whole frame for this request.
+    /// The whole frame for this request. Write it with [`write_pieces`].
     ///
     /// `sequence` counts the host's packets on this connection from 0. `id` is echoed in the
     /// response. `address` is the one advertised in [`crate::ADDRESS_SERVICE_DATA`].
@@ -99,6 +110,13 @@ impl Request {
     }
 }
 
+/// Split a frame into the pieces to write, in order and each with response, on a connection with
+/// this ATT MTU.
+pub fn write_pieces(frame: &[u8], mtu: u16) -> impl Iterator<Item = &[u8]> {
+    // Bluetooth's smallest MTU is 23, which leaves 20.
+    frame.chunks(usize::from(mtu).saturating_sub(3).clamp(20, MAX_WRITE))
+}
+
 fn format_id(id: u64) -> String {
     format!(
         "00000000-0000-0000-{:04x}-{:012x}",
@@ -113,7 +131,11 @@ fn parse_id(text: &str) -> Option<u64> {
 }
 
 /// Something the Wizard sent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Its `Debug` leaves out bodies, and names an event only when it is a kind known here: they can hold
+/// network names and addresses.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Message {
     /// The answer to a [`Request`].
     Response {
@@ -135,6 +157,29 @@ pub enum Message {
     },
 }
 
+impl fmt::Debug for Message {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Response { id, status, body } => f
+                .debug_struct("Response")
+                .field("id", id)
+                .field("status", status)
+                .field("body_len", &body.len())
+                .finish(),
+            Self::ScanDone => f.write_str("ScanDone"),
+            Self::Event { name, body } => f
+                .debug_struct("Event")
+                // The rest of the path holds the Wizard's id, and in an unknown one so might the end.
+                .field(
+                    "known",
+                    &KNOWN_EVENTS.iter().find(|end| name.ends_with(*end)),
+                )
+                .field("body_len", &body.len())
+                .finish(),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct Header {
     r#type: String,
@@ -147,12 +192,22 @@ struct Header {
 }
 
 /// Rebuilds messages from notifications. Make a new one for each connection.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Decoder {
     buffer: Vec<u8>,
     /// The next packet's sequence number. The Wizard counts from 0 on each connection.
     sequence: u16,
     lost: bool,
+}
+
+impl fmt::Debug for Decoder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Decoder")
+            .field("buffered", &self.buffer.len())
+            .field("sequence", &self.sequence)
+            .field("lost", &self.lost)
+            .finish()
+    }
 }
 
 impl Decoder {
@@ -179,9 +234,12 @@ impl Decoder {
                 continue;
             }
             // Checked before waiting for the rest: after a gap the length is noise, and could ask
-            // for bytes that never come.
-            if let Some(&[_, _, a, b]) = self.buffer.first_chunk()
-                && u16::from_be_bytes([a, b]) != self.sequence
+            // for bytes that never come. A frame too short for a sequence number is noise too.
+            if length < MIN_FRAME
+                || self
+                    .buffer
+                    .first_chunk()
+                    .is_some_and(|&[_, _, a, b]| u16::from_be_bytes([a, b]) != self.sequence)
             {
                 self.lost = true;
                 self.buffer.clear();
@@ -206,7 +264,7 @@ fn read_packet(packet: &[u8]) -> Result<Message, Error> {
     }
     let (header, rest) = read_part(rest, PART_HEADER)?;
     let (body, _) = read_part(rest, PART_BODY)?;
-    let header: Header = serde_json::from_slice(&header).map_err(|e| Error::Json(e.to_string()))?;
+    let header: Header = serde_json::from_slice(&header).map_err(|_| Error::Json("header"))?;
     match header.r#type.as_str() {
         "httpResponse" => Ok(Message::Response {
             id: parse_id(&header.id),
@@ -220,7 +278,7 @@ fn read_packet(packet: &[u8]) -> Result<Message, Error> {
             name: header.name,
             body,
         }),
-        other => Err(Error::Json(format!("message type {other:?}"))),
+        _ => Err(Error::Json("unknown message type")),
     }
 }
 
