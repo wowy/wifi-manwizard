@@ -15,6 +15,9 @@ const MAX_WRITE: usize = 512;
 /// A batch of 15 access points inflates to under 4 KB. This only stops a hostile peer.
 const MAX_INFLATED: usize = 1 << 20;
 
+/// The ends of the names of the events seen or known of, besides a batch's.
+const KNOWN_EVENTS: [&str; 1] = ["/per_stats"];
+
 /// Why a frame could not be read. After any but [`Error::OutOfStep`] the [`Decoder`] can go on.
 ///
 /// None of these quote what was received, so an error is safe to log.
@@ -129,8 +132,8 @@ fn parse_id(text: &str) -> Option<u64> {
 
 /// Something the Wizard sent.
 ///
-/// Its `Debug` leaves out bodies and the rest of an event's path, which hold network names and
-/// addresses.
+/// Its `Debug` leaves out bodies, and names an event only when it is a kind known here: they can hold
+/// network names and addresses.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Message {
@@ -166,8 +169,11 @@ impl fmt::Debug for Message {
             Self::ScanDone => f.write_str("ScanDone"),
             Self::Event { name, body } => f
                 .debug_struct("Event")
-                // The path before this holds the Wizard's id.
-                .field("name", &name.rsplit_once('/').map(|(_, last)| last))
+                // The rest of the path holds the Wizard's id, and in an unknown one so might the end.
+                .field(
+                    "known",
+                    &KNOWN_EVENTS.iter().find(|end| name.ends_with(*end)),
+                )
                 .field("body_len", &body.len())
                 .finish(),
         }

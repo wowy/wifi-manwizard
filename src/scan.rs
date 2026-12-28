@@ -20,8 +20,9 @@ pub struct AccessPoint {
     pub rssi: i16,
     /// Its key management, or `None` when the Wizard gave none that reads.
     pub akm: Option<Akm>,
-    /// Its ciphers. `None` on firmware 1.4.0, which sends none.
+    /// Its ciphers, or `None` when they did not read, and on firmware 1.4.0, which sends none.
     pub cipher: Option<Cipher>,
+    cipher_unread: bool,
     /// The channel width in use, when known.
     pub width: Option<Width>,
 }
@@ -49,7 +50,8 @@ impl AccessPoint {
         if akm.any(Akm::OWE) {
             Security::Owe
         } else if akm.any(Akm::SAE) {
-            if akm.any(Akm::PSK) || akm.any(Akm::WPA_PSK) {
+            // Not `WPA_PSK`: see its note.
+            if akm.any(Akm::PSK) {
                 Security::PskSae
             } else {
                 Security::Sae
@@ -68,13 +70,13 @@ impl AccessPoint {
             match self.is_open() {
                 Some(true) => Security::Open,
                 // No key management but WPS, so the cipher is what keeps it from being open.
-                _ if akm.0 & !Akm::WPS.0 == 0 => Security::Wep,
+                Some(false) if akm.0 & !Akm::WPS.0 == 0 => Security::Wep,
                 _ => Security::Unknown,
             }
         }
     }
 
-    /// Whether it is unencrypted, or `None` when its key management did not read.
+    /// Whether it is unencrypted, or `None` when what would say so did not read.
     ///
     /// Open means no key management, whether or not it offers WPS, and no cipher. A cipher alone
     /// is probably WEP, which has not been in range to check. Firmware 1.4.0 sends no cipher, so
@@ -82,7 +84,13 @@ impl AccessPoint {
     #[must_use]
     pub fn is_open(&self) -> Option<bool> {
         let akm = self.akm?;
-        Some(akm.0 & !Akm::WPS.0 == 0 && self.cipher.is_none_or(|c| c.0 == 0))
+        if akm.0 & !Akm::WPS.0 != 0 {
+            Some(false)
+        } else if self.cipher_unread {
+            None
+        } else {
+            Some(self.cipher.is_none_or(|c| c.0 == 0))
+        }
     }
 }
 
@@ -98,7 +106,7 @@ pub enum Security {
     /// Enhanced Open. Its bit is a guess: no such network has been in range to check.
     Owe,
     /// WPA Personal, the first version. How the Wizard reports a network that takes WPA2 as well has
-    /// not been seen, so this may be one.
+    /// not been seen, so this may be one. See [`Akm::WPA_PSK`] for another doubt.
     WpaPsk,
     /// WPA2 Personal. As with [`Self::WpaPsk`], it may take WPA as well.
     Wpa2Psk,
@@ -111,7 +119,8 @@ pub enum Security {
     /// WPA2 or WPA3 with 802.1X. The first WPA's bit for it is not known, so that probably reads as
     /// [`Self::Unknown`].
     Enterprise,
-    /// Its key management was not sent, did not read or is not known here.
+    /// Its key management was not sent, did not read or is not known here, or it has none and its
+    /// cipher did not read.
     Unknown,
 }
 
@@ -126,7 +135,8 @@ impl Akm {
     /// WPA2 Personal: PSK, its fast transition and its SHA-256 form.
     pub const PSK: Self = Self(1 << 1 | 1 << 6 | 1 << 8);
     /// WPA Personal, the first version. This bit is the Wizard's own: `wpa_supplicant` uses it for
-    /// something else.
+    /// SAE-EXT-KEY, a form of WPA3 Personal that Wi-Fi 7 brought. What the Wizard sends for that has not
+    /// been seen, so beside [`Self::SAE`] this may not mean WPA.
     pub const WPA_PSK: Self = Self(1 << 26);
     /// Wi-Fi Protected Setup, which is offered beside a key management and is not one itself.
     pub const WPS: Self = Self(1 << 9);
@@ -253,6 +263,7 @@ fn read_body(body: &[u8]) -> Option<Body> {
 }
 
 fn read_row(row: Row) -> Option<AccessPoint> {
+    let cipher = row.cipher.as_deref().map(read_hex);
     Some(AccessPoint {
         bssid: read_address(&row.bssid)?,
         ssid: row.ssid,
@@ -260,7 +271,8 @@ fn read_row(row: Row) -> Option<AccessPoint> {
         channel: row.ch.parse().ok()?,
         rssi: row.rssi.parse().ok()?,
         akm: row.akm.as_deref().and_then(read_hex).map(Akm),
-        cipher: row.cipher.as_deref().and_then(read_hex).map(Cipher),
+        cipher: cipher.flatten().map(Cipher),
+        cipher_unread: cipher == Some(None),
         width: row.bw.and_then(|text| match text.as_str() {
             "0" => Some(Width::Mhz20),
             "1" => Some(Width::Mhz40),

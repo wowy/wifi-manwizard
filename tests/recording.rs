@@ -250,6 +250,10 @@ fn open_means_no_key_management_and_no_cipher() {
     assert_eq!(open(r#","akm":"0x0000","cipher":"0x0002""#), Some(false)); // probably WEP
     assert_eq!(open(r#","akm":"0x0002","cipher":"0x0010""#), Some(false));
     assert_eq!(open(""), None);
+    // A cipher that does not read is still a sign that the network is not open.
+    assert_eq!(open(r#","akm":"0x0000","cipher":"16""#), None);
+    assert_eq!(open(r#","akm":"0x0000","cipher":"0x100000000""#), None);
+    assert_eq!(open(r#","akm":"0x0002","cipher":"16""#), Some(false));
 }
 
 #[test]
@@ -279,7 +283,10 @@ fn security_is_the_strongest_kind_offered() {
         ("0x0001", "0x0010", Security::Enterprise),
         ("0x0080", "0x0010", Security::Enterprise),
         ("0x10000", "0x0000", Security::Enterprise), // Suite B
+        ("0x4000400", "0x0010", Security::Sae),      // bit 26 may be a newer SAE here
         ("0x400000", "0x0010", Security::Owe),
+        ("0x0000", "nonsense", Security::Unknown), // a cipher, but which?
+        ("0x0002", "nonsense", Security::Wpa2Psk),
         ("0x8000", "0x0010", Security::Unknown),
         ("nonsense", "0x0010", Security::Unknown),
     ] {

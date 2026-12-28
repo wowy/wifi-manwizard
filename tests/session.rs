@@ -202,26 +202,85 @@ fn a_batch_announced_during_a_fetch_is_fetched_next() {
     assert_eq!(writes(&mut session), ["get_scan_result"]);
     session.notified(&wizard.batch(3, -3), 52);
     assert!(writes(&mut session).is_empty());
-    // The Wizard may have answered the first with any of the three batches, so its times cover them.
-    assert_eq!(heard(&mut session), [(-2, 20, 50), (-3, 40, 50)]);
+    // The Wizard may have answered the first with any of the three batches, and so the second with
+    // any but the first of them.
+    assert_eq!(heard(&mut session), [(-2, 20, 50), (-3, 30, 50)]);
 }
 
 #[test]
 fn a_restart_drops_its_first_batch_too() {
     let (mut session, mut wizard) = scanning();
-    session.notified(&wizard.done(), 30);
-    session.start(31); // while batch 2 is on its way
-    assert_eq!(writes(&mut session), ["get_scan_result", "trigger_scan"]);
-    session.notified(&wizard.batch(2, -2), 32);
-    session.notified(&wizard.done(), 33); // the earlier scan's
-    assert!(writes(&mut session).is_empty());
-    session.notified(&wizard.reply(3, 200, b"{}"), 34);
+    session.start(31);
+    session.notified(&wizard.done(), 33);
+    assert_eq!(writes(&mut session), ["trigger_scan", "get_scan_result"]);
+    session.notified(&wizard.reply(2, 200, b"{}"), 34);
+    assert_eq!(events(&mut session), [Event::Started]);
+    session.notified(&wizard.batch(3, -3), 35); // asked for before the new scan
     session.notified(&wizard.done(), 40);
     session.notified(&wizard.batch(4, -4), 41);
-    assert_eq!(events(&mut session), [Event::Started]);
+    assert!(events(&mut session).is_empty());
     session.notified(&wizard.done(), 50);
     session.notified(&wizard.batch(5, -5), 51);
     assert_eq!(heard(&mut session), [(-5, 40, 50)]);
+}
+
+#[test]
+fn a_refused_restart_leaves_the_scan_running() {
+    let (mut session, mut wizard) = scanning();
+    session.notified(&wizard.done(), 30);
+    session.start(31);
+    session.notified(&wizard.batch(2, -2), 32);
+    session.notified(&wizard.reply(3, 503, b""), 33);
+    session.notified(&wizard.done(), 40);
+    session.notified(&wizard.batch(4, -4), 41);
+    assert_eq!(heard(&mut session), [(-2, 20, 30), (-4, 30, 40)]);
+}
+
+#[test]
+fn a_batch_may_hold_what_a_failed_fetch_did_not_give() {
+    let (mut session, mut wizard) = scanning();
+    session.notified(&wizard.done(), 30);
+    session.notified(&wizard.reply(2, 500, b""), 31);
+    session.notified(&wizard.done(), 40);
+    session.notified(&wizard.batch(3, -3), 41);
+    assert_eq!(heard(&mut session), [(-3, 20, 40)]);
+}
+
+#[test]
+fn an_unreadable_message_does_not_cost_the_batch_being_fetched() {
+    for unreadable in ["not JSON", r#"{"type":"unknown"}"#] {
+        let (mut session, mut wizard) = scanning();
+        session.notified(&wizard.done(), 30);
+        session.notified(&wizard.frame(unreadable, b""), 31);
+        session.notified(&wizard.batch(2, -2), 32);
+        // The next is asked for once, and only once, the last has been answered.
+        session.notified(&wizard.done(), 40);
+        assert_eq!(writes(&mut session), ["get_scan_result", "get_scan_result"]);
+        session.notified(&wizard.batch(3, -3), 41);
+        assert_eq!(heard(&mut session), [(-2, 20, 30), (-3, 30, 40)]);
+    }
+    // One for another protocol cannot have been the batch, so the fetch goes on as if it never came.
+    let (mut session, mut wizard) = scanning();
+    session.notified(&wizard.done(), 30);
+    let mut other = wizard.frame("{}", b"");
+    other[4] = 1;
+    session.notified(&other, 31);
+    session.notified(&wizard.done(), 40);
+    assert_eq!(writes(&mut session), ["get_scan_result"]);
+    session.notified(&wizard.batch(2, -2), 41);
+    assert_eq!(writes(&mut session), ["get_scan_result"]);
+    assert_eq!(heard(&mut session), [(-2, 20, 40)]);
+}
+
+#[test]
+fn a_late_reply_and_the_fetch_after_it_both_count() {
+    let (mut session, mut wizard) = scanning();
+    session.notified(&wizard.done(), 30);
+    session.notified(&wizard.frame("not JSON", b""), 31); // was it the batch?
+    session.notified(&wizard.done(), 40); // so ask again
+    session.notified(&wizard.batch(2, -2), 41); // it was not
+    session.notified(&wizard.batch(3, -3), 42);
+    assert_eq!(heard(&mut session), [(-2, 20, 40), (-3, 30, 40)]);
 }
 
 #[test]
@@ -354,6 +413,10 @@ fn debug_and_errors_hold_no_name_or_address() {
     ));
     let event = decoder.next_message().unwrap().unwrap();
     text += &format!("{event:?}{decoder:?}");
+    let mut decoder = Decoder::new();
+    decoder
+        .push(&Wizard::default().frame(r#"{"type":"event","name":"/api/1.0/020000000099"}"#, b""));
+    text += &format!("{:?}", decoder.next_message());
     assert!(text.contains("Batch") && text.contains("Device") && text.contains("per_stats"));
     // As text, and as a list of the bytes of "secret" or of an address.
     for private in ["secret", "0200000000", "115, 101, 99", "2, 0, 0, 0", "153"] {

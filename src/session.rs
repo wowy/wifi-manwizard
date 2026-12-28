@@ -49,10 +49,13 @@ impl fmt::Debug for Session {
 #[derive(Debug, Default)]
 struct Scan {
     first_dropped: bool,
-    /// The last announcement's time, and the time of the one before it.
-    announced: Option<u64>,
-    announced_before: Option<u64>,
-    fetch: Option<Fetch>,
+    /// When a batch was last announced.
+    announced: u64,
+    /// The announcement that prompted the last fetch to succeed. What was heard before it has been
+    /// read. What was heard after it may come with any later batch.
+    read_to: u64,
+    /// Oldest first. Only the last can be other than doubtful.
+    fetches: Vec<Fetch>,
     /// A batch was announced while another was being fetched.
     another: bool,
 }
@@ -60,8 +63,17 @@ struct Scan {
 #[derive(Debug)]
 struct Fetch {
     id: u64,
-    /// The announcement before the one that prompted this.
-    after: Option<u64>,
+    /// The announcement that prompted this.
+    announced: u64,
+    /// A message that did not read may have been the reply, so do not wait for one. Take it if it
+    /// comes after all.
+    doubtful: bool,
+}
+
+impl Scan {
+    fn fetching(&self) -> bool {
+        self.fetches.iter().any(|fetch| !fetch.doubtful)
+    }
 }
 
 /// What to ask for with [`Session::request`].
@@ -94,7 +106,7 @@ pub enum Event {
     Device(Vec<u8>),
     /// The answer to [`Query::Stats`].
     Stats(Stats),
-    /// The Wizard answered a request with a status other than 200.
+    /// The Wizard answered a request with a status other than 200. A scan already running goes on.
     Refused {
         /// The request.
         request: Request,
@@ -136,7 +148,7 @@ pub struct Batch {
     pub access_points: Vec<AccessPoint>,
     /// Entries that did not read, such as one with no address.
     pub skipped: usize,
-    /// The earliest these can have been heard: when the batch before was announced.
+    /// The earliest these can have been heard: when the last batch to be fetched was announced.
     pub heard_from_ms: u64,
     /// The latest these can have been heard: when a batch was last announced.
     pub heard_to_ms: u64,
@@ -161,10 +173,10 @@ impl Session {
         }
     }
 
-    /// Start scanning, or start again. Does nothing once [`Event::Lost`].
+    /// Start scanning, or start again. A scan already running goes on until [`Event::Started`]. Does
+    /// nothing once [`Event::Lost`].
     pub fn start(&mut self, now_ms: u64) {
         if !self.lost {
-            self.scan = None;
             self.starting = Some(self.send(Request::TriggerScan, now_ms));
         }
     }
@@ -211,9 +223,14 @@ impl Session {
                     self.events.push_back(Event::Lost);
                 }
                 Err(error) => {
+                    // It may have been the batch, and to wait on for that would end the scan.
+                    // Replies come in no other protocol.
+                    if !matches!(error, Error::Protocol(_))
+                        && let Some(scan) = &mut self.scan
+                    {
+                        scan.fetches.iter_mut().for_each(|f| f.doubtful = true);
+                    }
                     self.events.push_back(Event::Unreadable(error));
-                    // It may have been the batch, and waiting on for that would end the scan.
-                    self.fetched(now_ms);
                 }
             }
         }
@@ -244,32 +261,28 @@ impl Session {
     /// A batch is ready. One announced before the scan started is an earlier scan's.
     fn announced(&mut self, now_ms: u64) {
         let Some(scan) = &mut self.scan else { return };
-        scan.announced_before = scan.announced.replace(now_ms);
-        if scan.fetch.is_some() {
-            scan.another = true;
-        } else {
-            self.fetch(now_ms);
-        }
+        scan.announced = now_ms;
+        scan.another = true;
+        self.fetch(now_ms);
     }
 
+    /// Fetch the batch last announced, unless that is done or another is being fetched.
     fn fetch(&mut self, now_ms: u64) {
+        if self
+            .scan
+            .as_ref()
+            .is_none_or(|s| !s.another || s.fetching())
+        {
+            return;
+        }
         let id = self.send(Request::ScanResults, now_ms);
         if let Some(scan) = &mut self.scan {
             scan.another = false;
-            scan.fetch = Some(Fetch {
+            scan.fetches.push(Fetch {
                 id,
-                after: scan.announced_before,
+                announced: scan.announced,
+                doubtful: false,
             });
-        }
-    }
-
-    /// The fetch under way is over. Start the next, if a batch was announced meanwhile.
-    fn fetched(&mut self, now_ms: u64) {
-        if let Some(scan) = &mut self.scan
-            && scan.fetch.take().is_some()
-            && scan.another
-        {
-            self.fetch(now_ms);
         }
     }
 
@@ -277,49 +290,57 @@ impl Session {
         let Some(request) = self.waiting.remove(&id) else {
             return;
         };
-        // A reply about a scan since stopped or started again is of no use.
-        let current = match request {
-            Request::TriggerScan => self.starting == Some(id),
-            Request::ScanResults => self.fetching() == Some(id),
-            _ => true,
-        };
-        if !current {
-            return;
-        }
-        let event = if status == 200 {
-            match request {
-                Request::TriggerScan => {
+        let event = match request {
+            Request::ScanResults => {
+                let Some(fetch) = self.fetched(id) else {
+                    return; // for a scan since stopped or started again
+                };
+                self.fetch(now_ms);
+                if status == 200 {
+                    self.batch(&fetch, &body).map(Event::Batch)
+                } else {
+                    Some(Event::Refused { request, status })
+                }
+            }
+            Request::TriggerScan if self.starting != Some(id) => return,
+            Request::TriggerScan => {
+                self.starting = None;
+                if status == 200 {
                     self.scan = Some(Scan::default());
                     Some(Event::Started)
+                } else {
+                    Some(Event::Refused { request, status })
                 }
-                Request::StopScan => Some(Event::Stopped),
-                Request::ScanResults => self.batch(&body).map(Event::Batch),
-                Request::Version => {
-                    Some(Version::parse(&body).map_or_else(Event::Unreadable, Event::Version))
-                }
-                Request::Stats => {
-                    Some(Stats::parse(&body).map_or_else(Event::Unreadable, Event::Stats))
-                }
-                Request::Device => Some(Event::Device(body)),
             }
-        } else {
-            Some(Event::Refused { request, status })
+            _ if status != 200 => Some(Event::Refused { request, status }),
+            Request::StopScan => Some(Event::Stopped),
+            Request::Version => {
+                Some(Version::parse(&body).map_or_else(Event::Unreadable, Event::Version))
+            }
+            Request::Stats => {
+                Some(Stats::parse(&body).map_or_else(Event::Unreadable, Event::Stats))
+            }
+            Request::Device => Some(Event::Device(body)),
         };
         self.events.extend(event);
-        match request {
-            Request::TriggerScan => self.starting = None,
-            Request::ScanResults => self.fetched(now_ms),
-            _ => {}
-        }
     }
 
-    fn fetching(&self) -> Option<u64> {
-        Some(self.scan.as_ref()?.fetch.as_ref()?.id)
+    /// The fetch that a reply answers, which is then over, as are any before it.
+    fn fetched(&mut self, id: u64) -> Option<Fetch> {
+        let scan = self.scan.as_mut()?;
+        let at = scan.fetches.iter().position(|fetch| fetch.id == id)?;
+        let mut done = scan.fetches.drain(..=at);
+        let fetch = done.next_back();
+        for unanswered in done {
+            self.waiting.remove(&unanswered.id);
+        }
+        fetch
     }
 
     /// The batch in `body`, or `None` for the first since the start.
-    fn batch(&mut self, body: &[u8]) -> Option<Batch> {
+    fn batch(&mut self, fetch: &Fetch, body: &[u8]) -> Option<Batch> {
         let scan = self.scan.as_mut()?;
+        let heard_from_ms = std::mem::replace(&mut scan.read_to, fetch.announced);
         if !std::mem::replace(&mut scan.first_dropped, true) {
             return None;
         }
@@ -327,8 +348,8 @@ impl Session {
         Some(Batch {
             access_points: results.access_points,
             skipped: results.skipped,
-            heard_from_ms: scan.fetch.as_ref()?.after?,
-            heard_to_ms: scan.announced?,
+            heard_from_ms,
+            heard_to_ms: scan.announced,
         })
     }
 }
